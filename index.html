@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HSK 5 Analyst Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src='https://unpkg.com/tesseract.js@v2.1.0/dist/tesseract.min.js'></script>
+    <script src="https://unpkg.com/pinyin-pro"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;700;900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .chinese-text { font-family: 'Noto Sans SC', sans-serif; }
+        .char-unit { cursor: pointer; transition: 0.1s; border-radius: 4px; display: inline-block; padding: 0 1px; }
+        .char-unit:active { background-color: #fde047; transform: scale(1.1); }
+        #loading { display: none; backdrop-filter: blur(10px); z-index: 100; }
+        .popover-shadow { box-shadow: 0 -10px 25px -5px rgba(0,0,0,0.1); }
+    </style>
+</head>
+<body class="pb-24">
+
+    <!-- 1. LOADING OVERLAY -->
+    <div id="loading" class="fixed inset-0 bg-slate-900/60 flex flex-col items-center justify-center text-white">
+        <div class="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p class="text-[10px] font-black uppercase tracking-widest">Đang xử lý...</p>
+    </div>
+
+    <header class="bg-[#2e2b70] text-white p-4 sticky top-0 z-50 shadow-md flex justify-between items-center">
+        <h1 class="text-sm font-black italic">HSK 5 ANALYST</h1>
+        <label class="bg-indigo-500 px-3 py-2 rounded-xl text-[10px] font-bold uppercase cursor-pointer shadow-lg active:scale-95">
+            <i class="fas fa-camera mr-1"></i> QUÉT ẢNH
+            <input type="file" accept="image/*" class="hidden" onchange="processOCR(this)">
+        </label>
+    </header>
+
+    <main class="max-w-md mx-auto p-4 space-y-5">
+        <!-- INPUT AREA -->
+        <div class="bg-white rounded-[2rem] p-5 shadow-sm border border-slate-100">
+            <textarea id="mainInput" class="w-full h-24 p-3 bg-slate-50 rounded-2xl text-sm outline-none resize-none mb-3" placeholder="Dán bài khóa tại đây..."></textarea>
+            <div class="flex gap-2">
+                <button onclick="startAnalysis()" class="flex-1 bg-indigo-600 text-white py-3 rounded-xl font-black text-[10px] uppercase tracking-widest active:scale-95 transition-all">PHÂN TÍCH</button>
+                <button onclick="copyInput()" class="bg-slate-100 text-slate-500 px-4 rounded-xl active:scale-95"><i class="fas fa-copy"></i></button>
+            </div>
+        </div>
+
+        <!-- READER AREA -->
+        <section id="analysisSection" class="hidden space-y-5 animate-in fade-in duration-500">
+            <div class="bg-white rounded-[2.5rem] p-7 shadow-xl border border-white">
+                <div id="tokenContainer" class="chinese-text text-[26px] leading-[2.2] text-slate-800 text-justify font-medium"></div>
+                <div class="mt-6 flex justify-center">
+                    <button onclick="speak(document.getElementById('tokenContainer').innerText, 0.8)" class="bg-indigo-50 text-indigo-600 px-6 py-2 rounded-full text-[10px] font-black uppercase tracking-widest border border-indigo-100">
+                        <i class="fas fa-play mr-2"></i> Nghe 0.8x
+                    </button>
+                </div>
+            </div>
+
+            <!-- DỊCH & CẤU TRÚC -->
+            <div class="space-y-4">
+                <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-100">
+                    <h4 class="text-[9px] font-black text-indigo-600 uppercase mb-2 tracking-widest flex items-center gap-2">
+                        <i class="fas fa-language text-xs"></i> Bản dịch tiếng Việt
+                    </h4>
+                    <p id="transOutput" class="text-slate-600 text-[13px] leading-relaxed italic font-serif pl-3 border-l-2 border-indigo-100"></p>
+                </div>
+
+                <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-100">
+                    <h4 class="text-[9px] font-black text-orange-500 uppercase mb-2 tracking-widest flex items-center gap-2">
+                        <i class="fas fa-project-diagram text-xs"></i> Phân tích ngữ pháp
+                    </h4>
+                    <div id="grammarOutput" class="text-[11px] text-slate-500 space-y-2"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- FLOATING POPOVER (Tra từ) -->
+    <div id="wordPopover" class="hidden fixed bottom-6 left-4 right-4 max-w-md mx-auto bg-white rounded-[2.5rem] p-6 popover-shadow border border-slate-50 z-[60] animate-in slide-in-from-bottom duration-300">
+        <div class="flex justify-between items-start mb-4">
+            <div>
+                <h2 id="pWord" class="chinese-text text-5xl font-black text-slate-900">?</h2>
+                <p id="pPinyin" class="text-indigo-600 text-lg font-bold italic mt-1 tracking-widest">---</p>
+            </div>
+            <div class="flex flex-col gap-2">
+                <button onclick="closePopover()" class="text-slate-300 text-xl self-end active:scale-75"><i class="fas fa-times-circle"></i></button>
+                <button onclick="speak(document.getElementById('pWord').innerText, 1)" class="bg-indigo-600 text-white w-10 h-10 rounded-full flex items-center justify-center shadow-lg active:scale-90"><i class="fas fa-volume-up text-sm"></i></button>
+            </div>
+        </div>
+        <div class="bg-slate-50 rounded-2xl p-4 border border-slate-100 mb-4">
+            <p id="pMean" class="text-[13px] text-slate-700 font-medium leading-relaxed italic">Đang tra nghĩa...</p>
+        </div>
+        <div class="flex justify-between items-center px-1">
+            <span id="pType" class="text-[9px] font-black text-orange-400 uppercase tracking-widest italic">LOẠI TỪ: TỰ ĐỘNG</span>
+            <a id="pLink" href="#" target="_blank" class="text-[9px] font-black text-indigo-400 underline uppercase italic tracking-tighter">Hanzii chi tiết →</a>
+        </div>
+    </div>
+
+    <script>
+        const { pinyin } = pinyinPro;
+
+        // OCR: Nhận diện chữ Hán từ ảnh
+        async function processOCR(input) {
+            if (!input.files[0]) return;
+            document.getElementById('loading').style.display = 'flex';
+            try {
+                const res = await Tesseract.recognize(input.files[0], 'chi_sim');
+                document.getElementById('mainInput').value = res.data.text.replace(/\s+/g, '');
+                startAnalysis();
+            } catch (e) { alert("Lỗi quét ảnh!"); }
+            finally { document.getElementById('loading').style.display = 'none'; }
+        }
+
+        // PHÂN TÍCH: Tách từ, Dịch bài & Ngữ pháp
+        async function startAnalysis() {
+            const text = document.getElementById('mainInput').value.trim();
+            if (!text) return;
+
+            // Tách từ tương tác
+            const container = document.getElementById('tokenContainer');
+            container.innerHTML = '';
+            text.split('').forEach(char => {
+                const span = document.createElement('span');
+                span.innerText = char;
+                span.className = 'char-unit';
+                span.onclick = () => lookup(char);
+                container.appendChild(span);
+            });
+
+            document.getElementById('analysisSection').classList.remove('hidden');
+
+            // Dịch toàn bài (Dùng API miễn phí MyMemory)
+            const transBox = document.getElementById('transOutput');
+            transBox.innerText = "Đang dịch...";
+            try {
+                const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=zh-CN|vi`);
+                const data = await res.json();
+                transBox.innerText = data.responseData.translatedText;
+            } catch (e) { transBox.innerText = "Lỗi kết nối dịch thuật."; }
+
+            // Phân tích ngữ pháp tự động (Keywords HSK 5)
+            const grammarBox = document.getElementById('grammarOutput');
+            const keywords = [
+                {k: "与其", n: "<b>与其...不如...:</b> Thay vì... chi bằng... (So sánh lựa chọn)"},
+                {k: "不但", n: "<b>不但...反而...:</b> Không những... trái lại..."},
+                {k: "由于", n: "<b>由于:</b> Bởi vì/Do... (Chỉ nguyên nhân)"},
+                {k: "哪怕", n: "<b>哪怕:</b> Cho dù/Kể cả... (Giả thiết nhượng bộ)"}
+            ];
+            let gHtml = "";
+            keywords.forEach(item => {
+                if (text.includes(item.k)) gHtml += `<p class='p-2 bg-slate-50 rounded-lg'>${item.n}</p>`;
+            });
+            grammarBox.innerHTML = gHtml || "<p class='italic opacity-50'>Không phát hiện cấu trúc đặc biệt. Nhấn vào chữ để xem thêm.</p>";
+        }
+
+        // TRA TỪ: Pinyin & Nghĩa tức thì
+        async function lookup(word) {
+            document.getElementById('pWord').innerText = word;
+            document.getElementById('pPinyin').innerText = pinyin(word);
+            document.getElementById('pMean').innerText = "Đang lấy nghĩa...";
+            document.getElementById('wordPopover').classList.remove('hidden');
+            document.getElementById('pLink').href = `https://hanzii.net/search/word/${word}`;
+
+            try {
+                const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=zh-CN|vi`);
+                const data = await res.json();
+                document.getElementById('pMean').innerText = data.responseData.translatedText;
+            } catch (e) { document.getElementById('pMean').innerText = "Vui lòng xem link Hanzii."; }
+            speak(word, 1);
+        }
+
+        function copyInput() {
+            const input = document.getElementById('mainInput');
+            input.select();
+            document.execCommand('copy');
+            alert("Đã copy văn bản!");
+        }
+
+        function closePopover() { document.getElementById('wordPopover').classList.add('hidden'); }
+
+        function speak(t, rate) {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(t);
+            u.lang = 'zh-CN'; u.rate = rate;
+            window.speechSynthesis.speak(u);
+        }
+    </script>
+</body>
+</html>
